@@ -60,6 +60,8 @@ namespace Klondike.LevelGeneration {
 
                 for (var j = 0; j < first; j++) {
                     Card c = pile[j];
+                    
+                    // 该盖牌在列内索引 j，其「被盖住」张数 = 同列中位于其上方（更靠近列顶）的盖牌张数，即 first - j
                     int coverCount = first - j;
 
                     if (c.Rank == ECardRank.Ace) {

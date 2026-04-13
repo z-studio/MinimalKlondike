@@ -4,7 +4,7 @@ namespace Klondike.LevelGeneration {
     /// </summary>
     public struct DealStaticMetrics {
         /// <summary>
-        /// 七列盖牌中每张 A 的「上方盖牌张数」<c>first - j</c>（按扫描顺序；无则为空数组）。
+        /// 七列盖牌中每张 A 的「被盖住张数」<c>first - j</c>（列内盖牌段自下标 <c>0</c> 到 <c>first-1</c>，<c>j</c> 为该 A 的下标；无则为空数组）。
         /// </summary>
         public int[] KeyAceCoverDepths;
 

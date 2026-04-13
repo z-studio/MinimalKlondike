@@ -29,9 +29,9 @@ cardWeights: [
 # 筛选；值为 "L,R" 字符串，左开右闭 (L,R]；L==R 表示等于；不写则不筛
 filters:
   # 盖牌 A/2/K 分组：仅当写了「张数」键（keyAceCoverCount 等）时该组才参与筛选。
-  # 深度键：盖牌深度 first-j-1 落入 (L,R] 的牌才计入；不写深度键则该点数所有盖牌都计入张数。
-  # 例：盖牌中深度在 (0,2] 的 A 恰好 3～4 张 → keyAceCoverDepth: "0,2" 与 keyAceCoverCount: "2,4"
-  # keyAceCoverDepth: "0,2"
+  # 深度键：该点数盖牌在列内的「被盖住张数」= first-j（j 为盖牌段内下标），落入 (L,R] 的牌才计入；不写深度键则该点数所有盖牌都计入张数。
+  # 例：被盖住张数在 (0,3] 的 A 恰好 3～4 张 → keyAceCoverDepth: "0,3" 与 keyAceCoverCount: "2,4"
+  # keyAceCoverDepth: "0,3"
   # keyAceCoverCount: "2,4"
   # keyTwoCoverDepth: "0,6"
   # keyTwoCoverCount: "0,4"
