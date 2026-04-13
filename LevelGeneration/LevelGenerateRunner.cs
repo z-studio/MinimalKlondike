@@ -263,7 +263,7 @@ namespace Klondike.LevelGeneration {
 
                 筛选（左开右闭 (L,R]，L==R 表示等于 L；未指定则不筛该项）：
                 盖牌 A/2/K（各点数独立）：须同时给出「张数」筛才生效。深度筛可选；未给深度筛时凡该点数的盖牌均计入张数。
-                --filter-key-ace-cover-depth L,R    盖牌 A：盖牌深度 first-j-1 落入 (L,R] 才计入张数
+                --filter-key-ace-cover-depth L,R    盖牌 A：盖牌深度 first-j 落入 (L,R] 才计入张数
                 --filter-key-ace-cover-count L,R    计入的盖牌 A 的张数须在 (L,R]
                 --filter-key-two-cover-depth L,R    同上，点数为 2
                 --filter-key-two-cover-count L,R

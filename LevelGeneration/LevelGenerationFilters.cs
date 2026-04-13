@@ -8,7 +8,7 @@ namespace Klondike.LevelGeneration {
     public sealed class LevelGenerationFilters {
         /// <summary>
         /// 盖牌中 A：仅当 <see cref="KeyAceCoverCount"/> 激活时参与筛选。
-        /// 深度区间 <c>(L,R]</c> 判定单张 A 的盖牌深度 <c>first-j-1</c> 是否计入；张数区间约束「计入的张数」。
+        /// 深度区间 <c>(L,R]</c> 判定单张 A 的盖牌深度 <c>first-j</c> 是否计入；张数区间约束「计入的张数」。
         /// </summary>
         public IntRangeFilter KeyAceCoverDepth;
 

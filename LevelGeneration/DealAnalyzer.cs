@@ -60,7 +60,7 @@ namespace Klondike.LevelGeneration {
 
                 for (var j = 0; j < first; j++) {
                     Card c = pile[j];
-                    int coverCount = first - j - 1;
+                    int coverCount = first - j;
 
                     if (c.Rank == ECardRank.Ace) {
                         aceCovers.Add(coverCount);
