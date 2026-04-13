@@ -1,13 +1,15 @@
 using System;
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Threading.Tasks;
 using Klondike.Entities;
 
 namespace Klondike.LevelGeneration {
     /// <summary>
     /// 批量随机发牌 → 求解 → 仅当 <see cref="ESolveResult.Solved"/> 或 <see cref="ESolveResult.Minimal"/> 且通过筛选时写入输出文件。
-    /// 每局五行（末行为空行分隔）：牌局串、A/2/K 下标、<see cref="Board.MovesMadeOutput"/> 走法、一行「执行序列步数（<see cref="SolveDetail.Moves"/>/<see cref="Board.MovesMade"/>）+ 空格 + 七列盖牌全翻开时的同口径累计步数」（见 <see cref="DealReplayMetrics.AllTableauFaceUpStepTotal"/>，未全翻开为 -1）。
+    /// 每局五行（末行为空行分隔）：牌局串、A/2/K 下标、<see cref="Board.MovesMadeOutput"/> 走法、一行「执行序列步数（<see cref="SolveDetail.Moves"/>/<see cref="Board.MovesMade"/>）+ 空格 + 七列盖牌全翻开时的同口径累计步数」（见 <see cref="DealReplayMetrics.AllTableauFaceUpStepTotal"/>，未全翻开为 -1）。可选 <c>parallelism</c> / <c>--parallel</c> 多线程尝试，合格局仍按尝试下标 <c>t</c> 升序写入。
     /// </summary>
     public static class LevelGenerateRunner {
         public static void Run(string[] args, int startIndex) {
@@ -62,6 +64,8 @@ namespace Klondike.LevelGeneration {
                     p.MaxStates = s;
                 } else if (a == "--max-rounds" && i + 1 < args.Length && int.TryParse(args[++i], out int mr)) {
                     p.MaxRounds = mr;
+                } else if ((a == "--parallel") && i + 1 < args.Length && int.TryParse(args[++i], out int par)) {
+                    p.Parallelism = par;
 
                 // —— 筛选（下一参数均为 "L,R"，写入 p.Filters，最终由 LevelGenerationFilters.Passes 判定）——
                 } else if (a == "--filter-key-ace-cover-depth"
@@ -133,6 +137,62 @@ namespace Klondike.LevelGeneration {
             return true;
         }
 
+        /// <summary>第 <paramref name="t"/> 次尝试；合格则 <paramref name="block"/> 为写入用文本块（含局末空行）并返回 <c>true</c>。</summary>
+        static bool TryBuildQualifiedBlock(LevelGenerationRunParameters p, int t, out string block) {
+            block = string.Empty;
+            
+            Console.WriteLine($"开始第 {t + 1} 局。");
+            
+            var board = new Board(p.DrawCount) {
+                AllowFoundationToTableau = true
+            };
+
+            var seed = (int)DateTime.UtcNow.Ticks;
+            
+            if (p.CardWeights != null) {
+                board.ShuffleCardWeight(seed + t, p.CardWeights);
+            } else {
+                board.ShuffleCardWeight(seed + t);
+            }
+
+            DealStaticMetrics stat = DealAnalyzer.ComputeStatic(board);
+            string dealLine = board.GetDeal(false);
+            string keyDeckIndicesLine = board.GetKeyRankDeckIndexSummary();
+
+            var maxMoves = p.Filters.SolveMovesMade.Active ? p.Filters.SolveMovesMade.RightInclusive : 250;
+            SolveDetail detail = board.Solve(maxMoves, p.MaxRounds, p.MaxStates);
+
+            if (detail.Result != ESolveResult.Solved && detail.Result != ESolveResult.Minimal) {
+                return false;
+            }
+            
+            if (p.Filters.SolveMovesMade.Active && detail.Moves <= p.Filters.SolveMovesMade.LeftOpen) {
+                return false;
+            }
+
+            Move[] solution = board.RecordedMoves.ToArray();
+
+            if (solution.Length == 0) {
+                return false;
+            }
+            
+            board.Reset();
+            DealReplayMetrics replay = DealAnalyzer.ComputeReplay(board, solution);
+
+            if (!p.Filters.Passes(stat, replay, detail.Moves)) {
+                return false;
+            }
+
+            var sb = new StringBuilder();
+            sb.AppendLine(dealLine);
+            sb.AppendLine(keyDeckIndicesLine);
+            sb.AppendLine($"总步数: {detail.Moves}  |  Solution Length：{solution.Length}  |  所有盖牌被翻开时走过的步数：{replay.AllTableauFaceUpStepTotal}");
+            sb.AppendLine($"执行序列：{board.MovesMadeOutput.TrimEnd()}");
+            sb.AppendLine();
+            block = sb.ToString();
+            return true;
+        }
+
         static void Execute(LevelGenerationRunParameters p) {
             string outPath = ResolveLevelGenerationOutputPath(p.OutPath);
             int tried = 0;
@@ -143,60 +203,43 @@ namespace Klondike.LevelGeneration {
                 Directory.CreateDirectory(dir);
             }
 
-            var seed = (int)DateTime.UtcNow.Ticks;
             using var writer = new StreamWriter(outPath, append: true, Encoding.UTF8);
 
-            for (var t = 0; t < p.Attempts; t++) {
-                tried++;
-                
-                Console.WriteLine($"开始第 {tried} 局。");
-                
-                var board = new Board(p.DrawCount) {
-                    AllowFoundationToTableau = true
-                };
+            if (p.Parallelism == 1) {
+                for (var t = 0; t < p.Attempts; t++) {
+                    tried++;
+                    
+                    if (!TryBuildQualifiedBlock(p, t, out string block)) {
+                        continue;
+                    }
 
-                if (p.CardWeights != null) {
-                    board.ShuffleCardWeight(seed + t, p.CardWeights);
-                } else {
-                    board.ShuffleCardWeight(seed + t);
+                    qualified++;
+                    writer.Write(block);
+                    writer.Flush();
+                }
+            } else {
+                int dop = p.Parallelism <= 0 ? System.Math.Max(1, Environment.ProcessorCount) : p.Parallelism;
+                var bag = new ConcurrentBag<(int T, string Block)>();
+
+                Parallel.For(
+                    0,
+                    p.Attempts,
+                    new ParallelOptions { MaxDegreeOfParallelism = dop },
+                    t => {
+                        if (TryBuildQualifiedBlock(p, t, out string block)) {
+                            bag.Add((t, block));
+                        }
+                    });
+
+                tried = p.Attempts;
+                var sorted = bag.ToArray();
+                Array.Sort(sorted, (a, b) => a.T.CompareTo(b.T));
+
+                for (var i = 0; i < sorted.Length; i++) {
+                    qualified++;
+                    writer.Write(sorted[i].Block);
                 }
 
-                DealStaticMetrics stat = DealAnalyzer.ComputeStatic(board);
-                string dealLine = board.GetDeal(false);
-                string keyDeckIndicesLine = board.GetKeyRankDeckIndexSummary();
-
-                var maxMoves = p.Filters.SolveMovesMade.Active ? p.Filters.SolveMovesMade.RightInclusive : 250;
-                SolveDetail detail = board.Solve(maxMoves, p.MaxRounds, p.MaxStates);
-
-                if (detail.Result != ESolveResult.Solved && detail.Result != ESolveResult.Minimal) {
-                    continue;
-                }
-
-                if (p.Filters.SolveMovesMade.Active && detail.Moves <= p.Filters.SolveMovesMade.LeftOpen) {
-                    continue;
-                }
-
-                Move[] solution = board.RecordedMoves.ToArray();
-
-                if (solution.Length == 0) {
-                    continue;
-                }
-
-                int solveExecutionSteps = detail.Moves;
-
-                board.Reset();
-                DealReplayMetrics replay = DealAnalyzer.ComputeReplay(board, solution);
-
-                if (!p.Filters.Passes(stat, replay, solveExecutionSteps)) {
-                    continue;
-                }
-
-                qualified++;
-                writer.WriteLine(dealLine);
-                writer.WriteLine(keyDeckIndicesLine);
-                writer.WriteLine($"总步数: {detail.Moves}  |  Solution Length：{solution.Length}  |  所有盖牌被翻开时走过的步数：{replay.AllTableauFaceUpStepTotal}");
-                writer.WriteLine($"执行序列：{board.MovesMadeOutput.TrimEnd()}");
-                writer.WriteLine();
                 writer.Flush();
             }
 
@@ -258,6 +301,7 @@ namespace Klondike.LevelGeneration {
                 -D #                  每次翻库存张数
                 -S #                  求解最大结点数
                 --max-rounds #        传入 Board.Solve 的 maxRounds（默认 15）；maxMoves 固定 250（与 Board.Solve 默认一致）
+                --parallel N          并行尝试局数：1 顺序（默认）；0 用逻辑处理器数；大于 1 为最大并行度。每局独立 Board，合格局按尝试序号 t 升序写入
 
                 发牌：始终使用 Board.ShuffleCardWeight；第 t 次尝试（0-based）种子为 t；52 维权重在配置文件的 cardWeights 中设置（省略则全 1）。
 

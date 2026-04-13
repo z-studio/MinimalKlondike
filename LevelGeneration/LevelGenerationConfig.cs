@@ -20,6 +20,9 @@ namespace Klondike.LevelGeneration {
 
         public int? MaxRounds { get; set; }
 
+        /// <summary>可选。并行尝试：<c>1</c> 顺序；<c>0</c> 用 <see cref="Environment.ProcessorCount"/>；<c>&gt;1</c> 为最大并行任务数。每局独立 Board，洗牌种子为尝试下标 <c>t</c>。</summary>
+        public int? Parallelism { get; set; }
+
         /// <summary>
         /// 可选。长度须为 52，与 <c>Card.ID</c> 0～51 一致；省略等价于全权重 1。
         /// </summary>

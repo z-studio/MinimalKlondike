@@ -12,6 +12,11 @@ namespace Klondike.LevelGeneration {
         public int MaxRounds = 15;
 
         /// <summary>
+        /// 关卡生成并行度：<c>1</c> 顺序；<c>0</c> 用逻辑处理器数；<c>&gt;1</c> 为最大并行任务数。与 YAML <c>parallelism</c>、<c>--parallel</c> 一致。
+        /// </summary>
+        public int Parallelism = 1;
+
+        /// <summary>
         /// 与 <see cref="Klondike.Entities.Board.ShuffleCardWeight"/> 一致：长度 52，下标即 <c>Card.ID</c>（0～51）。
         /// 为 <c>null</c> 时表示省略，运行时使用均匀权重（全 1）。
         /// </summary>
@@ -43,6 +48,10 @@ namespace Klondike.LevelGeneration {
 
             if (cfg.MaxRounds is { } mr) {
                 MaxRounds = mr;
+            }
+
+            if (cfg.Parallelism is { } pl) {
+                Parallelism = pl;
             }
 
             if (cfg.CardWeights != null) {
