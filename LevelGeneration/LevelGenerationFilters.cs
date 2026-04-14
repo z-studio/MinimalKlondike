@@ -48,7 +48,7 @@ namespace Klondike.LevelGeneration {
         /// <summary>
         /// 静态指标 <paramref name="s"/>、沿通关解重放得到的 <paramref name="r"/>、以及通关执行序列步数 <paramref name="solveExecutionSteps"/>（<see cref="Klondike.Entities.SolveDetail.Moves"/> / <see cref="Klondike.Entities.Board.MovesMade"/>）是否同时满足所有已激活筛选。
         /// </summary>
-        public bool Passes(DealStaticMetrics s, DealReplayMetrics r, int solveExecutionSteps) {
+        public bool PassesStatic(DealStaticMetrics s) {
             if (!PassesKeyRankCoverBucket(s.KeyAceCoverDepths, KeyAceCoverDepth, KeyAceCoverCount)) {
                 return false;
             }
@@ -58,26 +58,6 @@ namespace Klondike.LevelGeneration {
             }
 
             if (!PassesKeyRankCoverBucket(s.KeyKingCoverDepths, KeyKingCoverDepth, KeyKingCoverCount)) {
-                return false;
-            }
-
-            if (FirstRevealTotalSteps.Active && r.FirstRevealStepTotal < 0) {
-                return false;
-            }
-
-            if (!FirstRevealTotalSteps.Matches(r.FirstRevealStepTotal)) {
-                return false;
-            }
-
-            if (!SolveMovesMade.Matches(solveExecutionSteps)) {
-                return false;
-            }
-
-            if (AllTableauFaceUpSteps.Active && r.AllTableauFaceUpStepTotal < 0) {
-                return false;
-            }
-
-            if (!AllTableauFaceUpSteps.Matches(r.AllTableauFaceUpStepTotal)) {
                 return false;
             }
 
@@ -98,6 +78,30 @@ namespace Klondike.LevelGeneration {
             }
 
             if (!FaceDownQuadrupleSameColorWindowCount.Matches(s.FaceDownQuadrupleSameColorWindowCount)) {
+                return false;
+            }
+
+            return true;
+        }
+        
+        public bool PassesRuntime(DealReplayMetrics r, int solveExecutionSteps) {
+            if (FirstRevealTotalSteps.Active && r.FirstRevealStepTotal < 0) {
+                return false;
+            }
+
+            if (!FirstRevealTotalSteps.Matches(r.FirstRevealStepTotal)) {
+                return false;
+            }
+
+            if (!SolveMovesMade.Matches(solveExecutionSteps)) {
+                return false;
+            }
+
+            if (AllTableauFaceUpSteps.Active && r.AllTableauFaceUpStepTotal < 0) {
+                return false;
+            }
+
+            if (!AllTableauFaceUpSteps.Matches(r.AllTableauFaceUpStepTotal)) {
                 return false;
             }
 

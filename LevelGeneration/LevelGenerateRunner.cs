@@ -140,8 +140,9 @@ namespace Klondike.LevelGeneration {
         }
 
         /// <summary>第 <paramref name="t"/> 次尝试；合格则 <paramref name="block"/> 为写入用文本块（含局末空行）并返回 <c>true</c>。</summary>
-        static bool TryBuildQualifiedBlock(LevelGenerationRunParameters p, int t, out string block) {
+        static bool TryBuildQualifiedBlock(LevelGenerationRunParameters p, int t, out string block, out string onlyResultBlock) {
             block = string.Empty;
+            onlyResultBlock = string.Empty;
             
             Console.WriteLine($"开始第 {t + 1} 局。");
             
@@ -158,6 +159,11 @@ namespace Klondike.LevelGeneration {
             }
 
             DealStaticMetrics stat = DealAnalyzer.ComputeStatic(board);
+            
+            if (!p.Filters.PassesStatic(stat)) {
+                return false;
+            }
+            
             string dealLine = board.GetDeal(false);
             string keyDeckIndicesLine = board.GetKeyRankDeckIndexSummary();
 
@@ -181,7 +187,7 @@ namespace Klondike.LevelGeneration {
             board.Reset();
             DealReplayMetrics replay = DealAnalyzer.ComputeReplay(board, solution);
 
-            if (!p.Filters.Passes(stat, replay, detail.Moves)) {
+            if (!p.Filters.PassesRuntime(replay, detail.Moves)) {
                 return false;
             }
 
@@ -192,6 +198,10 @@ namespace Klondike.LevelGeneration {
             sb.AppendLine($"执行序列：{board.MovesMadeOutput.TrimEnd()}");
             sb.AppendLine();
             block = sb.ToString();
+            
+            var sb2 = new StringBuilder();
+            sb2.AppendLine(dealLine);
+            onlyResultBlock = sb2.ToString();;
             return true;
         }
 
@@ -207,18 +217,21 @@ namespace Klondike.LevelGeneration {
             }
 
             using var writer = new StreamWriter(outPath, append: true, Encoding.UTF8);
+            using var writer2 = new StreamWriter($"{Path.GetFileNameWithoutExtension(outPath)}_result.txt", append: true, Encoding.UTF8);
 
             if (p.Parallelism == 1) {
                 for (var t = 0; t < p.Attempts; t++) {
                     tried++;
                     
-                    if (!TryBuildQualifiedBlock(p, t, out string block)) {
+                    if (!TryBuildQualifiedBlock(p, t, out string block, out string onlyResultBlock)) {
                         continue;
                     }
 
                     qualified++;
                     writer.Write(block);
                     writer.Flush();
+                    writer2.Write(onlyResultBlock);
+                    writer2.Flush();
                 }
             } else {
                 int dop = p.Parallelism <= 0 ? System.Math.Max(1, Environment.ProcessorCount) : p.Parallelism;
@@ -226,6 +239,7 @@ namespace Klondike.LevelGeneration {
 
                 // 并行线程只做 TryBuild + 入队；单独写线程持唯一 StreamWriter，避免「每局 lock + Flush」把并行完全串行化。
                 var pending = new BlockingCollection<string>();
+                var pending2 = new BlockingCollection<string>();
                 var writerQualified = 0;
 
                 Task writerTask = Task.Run(() => {
@@ -241,6 +255,17 @@ namespace Klondike.LevelGeneration {
                         }
 
                         writer.Flush();
+                        
+                        foreach (string block in pending2.GetConsumingEnumerable()) {
+                            writer2.Write(block);
+                            n++;
+
+                            if ((n & 31) == 0) {
+                                writer2.Flush();
+                            }
+                        }
+                        
+                        writer2.Flush();
                         writerQualified = n;
                     }
                 );
@@ -259,8 +284,9 @@ namespace Klondike.LevelGeneration {
                                     break;
                                 }
 
-                                if (TryBuildQualifiedBlock(p, t, out string block)) {
+                                if (TryBuildQualifiedBlock(p, t, out string block, out string onlyResultBlock)) {
                                     pending.Add(block);
+                                    pending2.Add(onlyResultBlock);
                                 }
                             }
                         });
@@ -269,6 +295,7 @@ namespace Klondike.LevelGeneration {
                     Task.WaitAll(workers);
                 } finally {
                     pending.CompleteAdding();
+                    pending2.CompleteAdding();
                 }
 
                 writerTask.GetAwaiter().GetResult();
