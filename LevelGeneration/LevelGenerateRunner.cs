@@ -207,19 +207,16 @@ namespace Klondike.LevelGeneration {
 
         static void Execute(LevelGenerationRunParameters p) {
             var wall = Stopwatch.StartNew();
-            string outPath = ResolveLevelGenerationOutputPath(p.OutPath);
+            var (outPath1, outPath2) = ResolveLevelGenerationOutputPath(p.OutPath);
             int tried = 0;
             int qualified = 0;
-            string dir = Path.GetDirectoryName(outPath);
+            string dir = Path.GetDirectoryName(outPath1);
 
             if (!string.IsNullOrEmpty(dir)) {
                 Directory.CreateDirectory(dir);
             }
 
-            using var writer = new StreamWriter(outPath, append: true, Encoding.UTF8);
-
-            var extension = Path.GetExtension(outPath);
-            var outPath2 = outPath.Replace($".{extension}", $"_result.{extension}");
+            using var writer = new StreamWriter(outPath1, append: true, Encoding.UTF8);
             using var writer2 = new StreamWriter(outPath2, append: true, Encoding.UTF8);
 
             if (p.Parallelism == 1) {
@@ -307,7 +304,7 @@ namespace Klondike.LevelGeneration {
 
             wall.Stop();
             Console.WriteLine($"已尝试 {tried} 局；求解为 Solved/Minimal 且通过筛选并写入: {qualified} 局。");
-            Console.WriteLine($"输出文件: {outPath}");
+            Console.WriteLine($"输出文件: {outPath1}");
             Console.WriteLine($"总耗时: {wall.Elapsed}");
         }
 
@@ -315,7 +312,7 @@ namespace Klondike.LevelGeneration {
         /// <paramref name="userPath"/> 仅含文件名、无目录时，目录为 <see cref="AppContext.BaseDirectory"/>；
         /// 最终文件名在主名与扩展名之间插入 <c>_yyyyMMdd-HHmmss-fff</c>，每次运行不同，避免互相覆盖。
         /// </summary>
-        private static string ResolveLevelGenerationOutputPath(string userPath) {
+        private static (string outPath1, string outPath2) ResolveLevelGenerationOutputPath(string userPath) {
             if (string.IsNullOrWhiteSpace(userPath)) {
                 userPath = "qualified_deals.txt";
             }
@@ -347,9 +344,12 @@ namespace Klondike.LevelGeneration {
                 extension = ".txt";
             }
 
-            string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
-            string stampedName = $"{stem}_{stamp}{extension}";
-            return Path.GetFullPath(Path.Combine(resolvedDirectory, stampedName));
+            var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+            var stampedName1 = $"{stem}_{stamp}{extension}";
+            var stampedName2 = $"{stem}_{stamp}_result{extension}";
+            var outPath1 = Path.GetFullPath(Path.Combine(resolvedDirectory, stampedName1));
+            var outPath2 = Path.GetFullPath(Path.Combine(resolvedDirectory, stampedName2));
+            return (outPath1, outPath2);
         }
 
         private static void PrintHelp() {
