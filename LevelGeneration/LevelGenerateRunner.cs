@@ -217,7 +217,9 @@ namespace Klondike.LevelGeneration {
             }
 
             using var writer = new StreamWriter(outPath, append: true, Encoding.UTF8);
-            using var writer2 = new StreamWriter($"{Path.GetFileNameWithoutExtension(outPath)}_result.txt", append: true, Encoding.UTF8);
+
+            var out2 = outPath.Split('.');
+            using var writer2 = new StreamWriter($"{out2[0]}_result.txt", append: true, Encoding.UTF8);
 
             if (p.Parallelism == 1) {
                 for (var t = 0; t < p.Attempts; t++) {
