@@ -90,7 +90,7 @@ namespace Klondike {
                 board.PlayMoves(movesMade);
             }
 
-            board.AllowFoundationToTableau = false;
+            board.AllowFoundationToTableau = true;
             return SolveGame(board, maxStates);
         }
 
@@ -107,12 +107,12 @@ namespace Klondike {
                 board.PlayMoves(movesMade);
             }
 
-            board.AllowFoundationToTableau = false;
+            board.AllowFoundationToTableau = true;
             return SolveGame(board, maxStates);
         }
 
         private static SolveDetail SolveGame(Board board, int maxStates) {
-            Console.WriteLine($"Deal: {board.GetDeal()}");
+            Console.WriteLine($"Deal: {board.GetDeal(false)}");
             Console.WriteLine();
             Console.WriteLine(board);
 
@@ -126,8 +126,12 @@ namespace Klondike {
                     result.Result
                 } Foundation: {
                     board.CardsInFoundation
-                } Moves: {
+                } MovesMade: {
                     board.MovesMade
+                } Moves: {
+                    result.Moves
+                } MovesWhenAllTableauHiddenRevealed: {
+                    result.MovesMadeWhenAllTableauHiddenRevealed
                 } Rounds: {
                     board.TimesThroughDeck
                 } States: {
