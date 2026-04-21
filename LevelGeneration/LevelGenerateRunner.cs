@@ -194,7 +194,7 @@ namespace Klondike.LevelGeneration {
             var sb = new StringBuilder();
             sb.AppendLine(dealLine);
             sb.AppendLine(keyDeckIndicesLine);
-            sb.AppendLine($"总步数: {detail.Moves}  |  Solution Length：{solution.Length}  |  所有盖牌被翻开时走过的步数：{replay.AllTableauFaceUpStepTotal}");
+            sb.AppendLine($"总步数: {detail.Moves}  |  Solution Length：{solution.Length}  |  所有盖牌被翻开时走过的步数(old)：{replay.AllTableauFaceUpStepTotal}  |  所有盖牌被翻开时走过的步数：{detail.MovesMadeWhenAllTableauHiddenRevealed}");
             sb.AppendLine($"执行序列：{board.MovesMadeOutput.TrimEnd()}");
             sb.AppendLine();
             block = sb.ToString();
