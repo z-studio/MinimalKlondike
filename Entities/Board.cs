@@ -47,46 +47,30 @@ namespace Klondike.Entities {
 
         #region 字段
 
-        /// <summary>
-        /// 是否枚举「回收位 → 桌面」的走法（默认关闭，极少用于最优解）。
-        /// </summary>
+        /// <summary>是否枚举「回收位 → 桌面」的走法（默认关闭，极少用于最优解）。</summary>
         public bool AllowFoundationToTableau { get; set; }
 
-        /// <summary>
-        /// 所有摞共用的牌数据区（当前局）；<see cref="m_InitialState"/> 为开局快照；<see cref="m_Deck"/> 为发牌顺序源。
-        /// </summary>
+        /// <summary>所有摞共用的牌数据区（当前局）；<see cref="m_InitialState"/> 为开局快照；<see cref="m_Deck"/> 为发牌顺序源。</summary>
         private readonly Card[] m_State, m_InitialState, m_Deck;
 
-        /// <summary>
-        /// 当前摞视图与开局模板（Reset 时从 <see cref="m_InitialPiles"/> 拷回 <see cref="m_Piles"/>）。
-        /// </summary>
+        /// <summary>当前摞视图与开局模板（Reset 时从 <see cref="m_InitialPiles"/> 拷回 <see cref="m_Piles"/>）。</summary>
         private readonly Pile[] m_Piles, m_InitialPiles;
 
-        /// <summary>
-        /// 本局已走过的 <see cref="Move"/> 序列（搜索/回放/<see cref="MovesMade"/>）。
-        /// </summary>
+        /// <summary>本局已走过的 <see cref="Move"/> 序列（搜索/回放/<see cref="MovesMade"/>）。</summary>
         private readonly Move[] m_MovesMade;
 
         private Random m_Random;
 
-        /// <summary>
-        /// 枚举「从 talon 打出」时的候选牌与 <see cref="Move.Count"/> / Flip 编码。
-        /// </summary>
+        /// <summary>枚举「从 talon 打出」时的候选牌与 <see cref="Move.Count"/> / Flip 编码。</summary>
         private readonly TalonHelper m_Helper;
 
-        /// <summary>
-        /// 上一步走法（用于剪枝与状态键中的「最后一步」信息）。
-        /// </summary>
+        /// <summary>上一步走法（用于剪枝与状态键中的「最后一步」信息）。</summary>
         private Move m_LastMove;
 
-        /// <summary>
-        /// 回收区已收张数；黑/红套回收的「当前最小高度+1」用于自动收牌与下界估计。
-        /// </summary>
+        /// <summary>回收区已收张数；黑/红套回收的「当前最小高度+1」用于自动收牌与下界估计。</summary>
         private int m_FoundationCount, m_FoundationMinimumBlack, m_FoundationMinimumRed;
 
-        /// <summary>
-        /// <see cref="m_MovesMade"/> 有效长度；<see cref="m_RoundCount"/> 库存翻完次数；<see cref="m_DrawCount"/> 每次从库存翻几张。
-        /// </summary>
+        /// <summary><see cref="m_MovesMade"/> 有效长度；<see cref="m_RoundCount"/> 库存翻完次数；<see cref="m_DrawCount"/> 每次从库存翻几张。</summary>
         private int m_MovesTotal, m_RoundCount, m_DrawCount;
 
         #endregion
@@ -288,14 +272,21 @@ namespace Klondike.Entities {
 
             Reset();
 
+            var movesMadeWhenAllTableauHiddenRevealed = 0;
+
             for (var i = 0; i < solutionCount; i++) {
                 MakeMove(solution[i]);
+
+                if (movesMadeWhenAllTableauHiddenRevealed == 0 && !HasTableauHiddenCards()) {
+                    movesMadeWhenAllTableauHiddenRevealed = MovesMade;
+                }
             }
 
             return new SolveDetail() {
                 Result = bestCount == kDeckSize ? ESolveResult.Solved : ESolveResult.Unknown,
                 States = solves,
-                Time = timer.Elapsed
+                Time = timer.Elapsed,
+                MovesMadeWhenAllTableauHiddenRevealed = movesMadeWhenAllTableauHiddenRevealed
             };
         }
 
@@ -446,6 +437,8 @@ namespace Klondike.Entities {
 
             timer.Stop();
 
+            var movesMadeWhenAllTableauHiddenRevealed = 0;
+
             // Reset state to best found solution
             if (solutionIndex >= 0) {
                 int movesToMake = nodeStorage[solutionIndex].Copy(movesStorage, nodeStorage);
@@ -453,6 +446,10 @@ namespace Klondike.Entities {
 
                 for (int i = movesToMake - 1; i >= 0; --i) {
                     MakeMove(movesStorage[i]);
+
+                    if (movesMadeWhenAllTableauHiddenRevealed == 0 && !HasTableauHiddenCards()) {
+                        movesMadeWhenAllTableauHiddenRevealed = MovesMade;
+                    }
                 }
             }
 
@@ -467,7 +464,8 @@ namespace Klondike.Entities {
                 Result = result,
                 States = nodeCount,
                 Time = timer.Elapsed,
-                Moves = result == ESolveResult.Solved || result == ESolveResult.Minimal ? MovesMade : 0
+                Moves = result == ESolveResult.Solved || result == ESolveResult.Minimal ? MovesMade : 0,
+                MovesMadeWhenAllTableauHiddenRevealed = movesMadeWhenAllTableauHiddenRevealed
             };
         }
 
@@ -607,6 +605,8 @@ namespace Klondike.Entities {
 
             timer.Stop();
 
+            var movesMadeWhenAllTableauHiddenRevealed = 0;
+
             // Reset state to best found solution
             if (solutionIndex >= 0) {
                 int movesToMake = nodeStorage[solutionIndex].Copy(movesStorage, nodeStorage);
@@ -614,13 +614,18 @@ namespace Klondike.Entities {
 
                 for (int i = movesToMake - 1; i >= 0; --i) {
                     MakeMove(movesStorage[i]);
+
+                    if (movesMadeWhenAllTableauHiddenRevealed == 0 && !HasTableauHiddenCards()) {
+                        movesMadeWhenAllTableauHiddenRevealed = MovesMade;
+                    }
                 }
             }
 
             return new SolveDetail() {
                 Result = maxFoundationCount == kDeckSize ? ESolveResult.Solved : ESolveResult.Unknown,
                 States = nodeCount,
-                Time = timer.Elapsed
+                Time = timer.Elapsed,
+                MovesMadeWhenAllTableauHiddenRevealed = movesMadeWhenAllTableauHiddenRevealed
             };
         }
 
@@ -771,6 +776,22 @@ namespace Klondike.Entities {
             min1 = m_Piles[kFoundation2].Size;
             min2 = m_Piles[kFoundation4].Size;
             m_FoundationMinimumRed = (min1 <= min2 ? min1 : min2) + 1;
+        }
+        
+        /// <summary>
+        /// 七列牌桌上是否仍存在盖牌：<see cref="Pile.First"/> &gt; 0 表示最底仍有未翻开的隐牌。
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private bool HasTableauHiddenCards() {
+            for (int i = kTableauStart; i <= kTableauEnd; i++) {
+                Pile p = m_Piles[i];
+
+                if (p.Size > 0 && p.First > 0) {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         /// <summary>

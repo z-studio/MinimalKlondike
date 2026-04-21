@@ -150,8 +150,12 @@ namespace Klondike {
                     result.Result
                 } Foundation: {
                     board.CardsInFoundation
-                } Moves: {
+                } MovesMade: {
                     board.MovesMade
+                } Moves: {
+                    result.Moves
+                } MovesWhenAllTableauHiddenRevealed: {
+                    result.MovesMadeWhenAllTableauHiddenRevealed
                 } Rounds: {
                     board.TimesThroughDeck
                 } States: {
