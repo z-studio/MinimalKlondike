@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -9,7 +10,7 @@ using Klondike.Entities;
 
 namespace Klondike.LevelGeneration {
     /// <summary>
-    /// 批量随机发牌 → 求解 → 仅当 <see cref="ESolveResult.Solved"/> 或 <see cref="ESolveResult.Minimal"/> 且通过筛选时写入输出文件。
+    /// 批量随机发牌（或自 <c>--from-deals</c> / YAML <c>dealsInputPath</c> 读入的每行牌串）→ 求解 → 仅当 <see cref="ESolveResult.Solved"/> 或 <see cref="ESolveResult.Minimal"/> 且通过筛选时写入输出文件。
     /// 每局五行（末行为空行分隔）：牌局串、A/2/K 下标、<see cref="Board.MovesMadeOutput"/> 走法、一行「执行序列步数（<see cref="SolveDetail.Moves"/>/<see cref="Board.MovesMade"/>）+ 空格 + 七列盖牌全翻开时的同口径累计步数」（见 <see cref="DealReplayMetrics.AllTableauFaceUpStepTotal"/>，未全翻开为 -1）。可选 <c>parallelism</c> / <c>--parallel</c>：<see cref="Task.Run(Action)"/> 在线程池上起 <c>dop</c> 名工作者，共享计数器领取下一局 <c>t</c>（跑完一局再领下一局；避免对 <c>t</c> 区间做静态分块）；合格局在同一把锁内立即写入两路输出并 <see cref="StreamWriter.Flush"/> 与底层 <see cref="FileStream.Flush(bool)"/>（<c>true</c>）以降低中途崩溃丢局风险（完成先后，不保 <c>t</c> 序）。
     /// </summary>
     public static class LevelGenerateRunner {
@@ -59,6 +60,8 @@ namespace Klondike.LevelGeneration {
                     p.Attempts = Math.Max(1, n);
                 } else if ((a == "--out" || a == "-O") && i + 1 < args.Length) {
                     p.OutPath = args[++i];
+                } else if (a == "--from-deals" && i + 1 < args.Length) {
+                    p.DealsInputPath = args[++i];
                 } else if (a == "-D" && i + 1 < args.Length && int.TryParse(args[++i], out int d)) {
                     p.DrawCount = d;
                 } else if (a == "-S" && i + 1 < args.Length && int.TryParse(args[++i], out int s)) {
@@ -142,27 +145,37 @@ namespace Klondike.LevelGeneration {
         static bool TryBuildQualifiedBlock(LevelGenerationRunParameters p, int t, out string block, out string onlyResultBlock) {
             block = string.Empty;
             onlyResultBlock = string.Empty;
-            
+
             Console.WriteLine($"开始第 {t + 1} 局。");
-            
+
             var board = new Board(p.DrawCount) {
                 AllowFoundationToTableau = true
             };
 
             var seed = (int)DateTime.UtcNow.Ticks;
-            
+
             if (p.CardWeights != null) {
                 board.ShuffleCardWeight(seed + t, p.CardWeights);
             } else {
                 board.ShuffleCardWeight(seed + t);
             }
 
+            return TryQualifyAfterDeal(p, board, out block, out onlyResultBlock);
+        }
+
+        /// <summary>
+        /// 当前 <paramref name="board"/> 已处于待发牌/开局布局（随机洗牌或 <see cref="Board.SetDeal"/> 之后）；通过静态与求解筛选则组块返回 <c>true</c>。
+        /// </summary>
+        static bool TryQualifyAfterDeal(LevelGenerationRunParameters p, Board board, out string block, out string onlyResultBlock) {
+            block = string.Empty;
+            onlyResultBlock = string.Empty;
+
             DealStaticMetrics stat = DealAnalyzer.ComputeStatic(board);
-            
+
             if (!p.Filters.PassesStatic(stat)) {
                 return false;
             }
-            
+
             string dealLine = board.GetDeal(false);
             string keyDeckIndicesLine = board.GetKeyRankDeckIndexSummary();
 
@@ -172,7 +185,7 @@ namespace Klondike.LevelGeneration {
             if (detail.Result != ESolveResult.Solved && detail.Result != ESolveResult.Minimal) {
                 return false;
             }
-            
+
             if (p.Filters.SolveMovesMade.Active && detail.Moves <= p.Filters.SolveMovesMade.LeftOpen) {
                 return false;
             }
@@ -182,7 +195,7 @@ namespace Klondike.LevelGeneration {
             if (solution.Length == 0) {
                 return false;
             }
-            
+
             board.Reset();
             DealReplayMetrics replay = DealAnalyzer.ComputeReplay(board, solution);
 
@@ -197,14 +210,38 @@ namespace Klondike.LevelGeneration {
             sb.AppendLine($"执行序列：{board.MovesMadeOutput.TrimEnd()}");
             sb.AppendLine();
             block = sb.ToString();
-            
+
             var sb2 = new StringBuilder();
             sb2.AppendLine(dealLine);
             onlyResultBlock = sb2.ToString();
             return true;
         }
 
+        /// <summary>解析并求解文件中的单行牌局；牌串非法返回 <c>false</c>（不向输出写入）。</summary>
+        static bool TryBuildQualifiedBlockFromDealLine(LevelGenerationRunParameters p, string rawLine, int sourceLineNumber, out string block, out string onlyResultBlock) {
+            block = string.Empty;
+            onlyResultBlock = string.Empty;
+
+            Console.WriteLine($"开始文件第 {sourceLineNumber} 行牌局。");
+
+            var board = new Board(p.DrawCount) {
+                AllowFoundationToTableau = true
+            };
+
+            if (!board.SetDeal(rawLine)) {
+                Console.WriteLine($"文件第 {sourceLineNumber} 行：牌串无法解析为完整 52 张牌布局，已跳过。");
+                return false;
+            }
+
+            return TryQualifyAfterDeal(p, board, out block, out onlyResultBlock);
+        }
+
         static void Execute(LevelGenerationRunParameters p) {
+            if (!string.IsNullOrWhiteSpace(p.DealsInputPath)) {
+                ExecuteFromDealsFile(p);
+                return;
+            }
+
             var wall = Stopwatch.StartNew();
             var (outPath1, outPath2) = ResolveLevelGenerationOutputPath(p.OutPath);
             int tried = 0;
@@ -278,6 +315,112 @@ namespace Klondike.LevelGeneration {
             Console.WriteLine($"总耗时: {wall.Elapsed}");
         }
 
+        /// <summary>自 <see cref="LevelGenerationRunParameters.DealsInputPath"/> 读入每行一局，筛选与双文件输出口径同 <see cref="Execute"/>。</summary>
+        static void ExecuteFromDealsFile(LevelGenerationRunParameters p) {
+            string inPath = Path.GetFullPath(p.DealsInputPath.Trim());
+
+            if (!File.Exists(inPath)) {
+                Console.WriteLine($"找不到输入牌局文件: {inPath}");
+                return;
+            }
+
+            string[] rawLines = File.ReadAllLines(inPath, Encoding.UTF8);
+            var deals = new List<(int lineNumber, string dealLine)>();
+
+            for (var i = 0; i < rawLines.Length; i++) {
+                string s = rawLines[i].Trim();
+
+                if (s.Length == 0) {
+                    continue;
+                }
+
+                if (s[0] == '#') {
+                    continue;
+                }
+
+                deals.Add((i + 1, s));
+            }
+
+            if (deals.Count == 0) {
+                Console.WriteLine($"文件中无有效牌局行（已忽略空行与 # 开头注释）: {inPath}");
+                return;
+            }
+
+            var wall = Stopwatch.StartNew();
+            var (outPath1, outPath2) = ResolveLevelGenerationOutputPath(p.OutPath);
+            int tried = 0;
+            int qualified = 0;
+            string dir = Path.GetDirectoryName(outPath1);
+
+            if (!string.IsNullOrEmpty(dir)) {
+                Directory.CreateDirectory(dir);
+            }
+
+            using var writer = new StreamWriter(outPath1, append: true, Encoding.UTF8);
+            using var writer2 = new StreamWriter(outPath2, append: true, Encoding.UTF8);
+
+            if (p.Parallelism == 1) {
+                for (var k = 0; k < deals.Count; k++) {
+                    tried++;
+                    (int lineNumber, string dealLine) = deals[k];
+
+                    if (!TryBuildQualifiedBlockFromDealLine(p, dealLine, lineNumber, out string block, out string onlyResultBlock)) {
+                        continue;
+                    }
+
+                    qualified++;
+                    writer.Write(block);
+                    writer.Flush();
+                    writer2.Write(onlyResultBlock);
+                    writer2.Flush();
+                }
+            } else {
+                int dop = p.Parallelism <= 0 ? System.Math.Max(1, Environment.ProcessorCount) : p.Parallelism;
+                tried = deals.Count;
+
+                var writeLock = new object();
+                int qualifiedWritten = 0;
+                int nextK = -1;
+                var workers = new Task[dop];
+
+                for (var w = 0; w < dop; w++) {
+                    workers[w] = Task.Run(() => {
+                        while (true) {
+                            int k = Interlocked.Increment(ref nextK);
+
+                            if (k >= deals.Count) {
+                                break;
+                            }
+
+                            (int lineNumber, string dealLine) = deals[k];
+
+                            if (!TryBuildQualifiedBlockFromDealLine(p, dealLine, lineNumber, out string block, out string onlyResultBlock)) {
+                                continue;
+                            }
+
+                            lock (writeLock) {
+                                writer.Write(block);
+                                writer.Flush();
+                                writer2.Write(onlyResultBlock);
+                                writer2.Flush();
+                            }
+
+                            Interlocked.Increment(ref qualifiedWritten);
+                        }
+                    });
+                }
+
+                Task.WaitAll(workers);
+                qualified = qualifiedWritten;
+            }
+
+            wall.Stop();
+            Console.WriteLine($"自文件已处理 {tried} 行牌局；求解为 Solved/Minimal 且通过筛选并写入: {qualified} 局。");
+            Console.WriteLine($"输入: {inPath}");
+            Console.WriteLine($"输出文件: {outPath1}");
+            Console.WriteLine($"总耗时: {wall.Elapsed}");
+        }
+
         /// <summary>
         /// <paramref name="userPath"/> 仅含文件名、无目录时，目录为 <see cref="AppContext.BaseDirectory"/>；
         /// 最终文件名在主名与扩展名之间插入 <c>_yyyyMMdd-HHmmss-fff</c>，每次运行不同，避免互相覆盖。
@@ -330,7 +473,8 @@ namespace Klondike.LevelGeneration {
                 Klondike --generate [--config 路径.yaml|.yml]… [选项…]
 
                 --config PATH         读取 YAML 配置（UTF-8，支持 # 注释）；扩展名须为 .yaml 或 .yml；可多次指定，后读入的覆盖同名字段；再之后的命令行选项仍可覆盖
-                --attempts N          尝试局数（默认 1000）
+                --from-deals PATH      从 UTF-8 文本读入牌局：每行一局，格式同 Board.SetDeal（字母三位空格分隔或数字六位串）；空行与以 # 开头的行忽略。指定后不再随机发牌，也不再使用 --attempts 行数（以文件内有效行数为准）。YAML 中对应字段 dealsInputPath
+                --attempts N          尝试局数（默认 1000）；与 --from-deals 互斥（从文件读入时忽略）
                 --out PATH            仅文件名无目录时写到可执行文件同目录；每次运行在主文件名后加 _yyyyMMdd-HHmmss-fff 再扩展名；合格局追加写入（默认 qualified_deals.txt）。每局：牌局串、m_Deck 中 A/2/K 下标、走法、一行「执行序列步数（SolveDetail.Moves/Board.MovesMade）空格 七列盖牌全翻开同口径累计步数」（未全翻开为 -1）、再空一行
                 -D #                  每次翻库存张数
                 -S #                  求解最大结点数

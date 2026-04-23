@@ -6,6 +6,13 @@ namespace Klondike.LevelGeneration {
         /// <summary>入库前筛选；由 YAML <c>filters</c> 与命令行 <c>--filter-*</c> 合并写入。</summary>
         public LevelGenerationFilters Filters = new();
         public int Attempts = 1000;
+
+        /// <summary>
+        /// 非空时从该文本文件读入牌局：每行一局（与 <see cref="Klondike.Entities.Board.SetDeal"/> 相同格式的牌串）；
+        /// 空行与以 <c>#</c> 开头的行忽略；不再使用随机洗牌与 <see cref="Attempts"/> 局数。
+        /// </summary>
+        public string DealsInputPath;
+
         public string OutPath = "qualified_deals.txt";
         public int DrawCount = 1;
         public int MaxStates = 50_000_000;
@@ -36,6 +43,10 @@ namespace Klondike.LevelGeneration {
 
             if (!string.IsNullOrWhiteSpace(cfg.OutPath)) {
                 OutPath = cfg.OutPath.Trim();
+            }
+
+            if (!string.IsNullOrWhiteSpace(cfg.DealsInputPath)) {
+                DealsInputPath = cfg.DealsInputPath.Trim();
             }
 
             if (cfg.DrawCount is { } d) {

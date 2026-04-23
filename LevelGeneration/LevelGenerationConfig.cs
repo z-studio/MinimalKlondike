@@ -14,6 +14,9 @@ namespace Klondike.LevelGeneration {
         /// <summary>结果输出路径（仅文件名时目录为可执行文件目录）。</summary>
         public string OutPath { get; set; }
 
+        /// <summary>可选。每行一局牌串（<c>Board.SetDeal</c>）；指定后不再使用随机发牌与 <c>attempts</c>。</summary>
+        public string DealsInputPath { get; set; }
+
         public int? DrawCount { get; set; }
 
         public int? MaxStates { get; set; }
