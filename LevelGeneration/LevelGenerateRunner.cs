@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -11,7 +10,7 @@ using Klondike.Entities;
 namespace Klondike.LevelGeneration {
     /// <summary>
     /// 批量随机发牌 → 求解 → 仅当 <see cref="ESolveResult.Solved"/> 或 <see cref="ESolveResult.Minimal"/> 且通过筛选时写入输出文件。
-    /// 每局五行（末行为空行分隔）：牌局串、A/2/K 下标、<see cref="Board.MovesMadeOutput"/> 走法、一行「执行序列步数（<see cref="SolveDetail.Moves"/>/<see cref="Board.MovesMade"/>）+ 空格 + 七列盖牌全翻开时的同口径累计步数」（见 <see cref="DealReplayMetrics.AllTableauFaceUpStepTotal"/>，未全翻开为 -1）。可选 <c>parallelism</c> / <c>--parallel</c>：<see cref="Task.Run(Action)"/> 在线程池上起 <c>dop</c> 名工作者，共享计数器领取下一局 <c>t</c>（跑完一局再领下一局；避免对 <c>t</c> 区间做静态分块）；合格块入队后由单独写线程落盘（完成先后，不保 <c>t</c> 序；勿在热路径上对 <see cref="StreamWriter"/> 加全局锁并逐块 <c>Flush</c>）。
+    /// 每局五行（末行为空行分隔）：牌局串、A/2/K 下标、<see cref="Board.MovesMadeOutput"/> 走法、一行「执行序列步数（<see cref="SolveDetail.Moves"/>/<see cref="Board.MovesMade"/>）+ 空格 + 七列盖牌全翻开时的同口径累计步数」（见 <see cref="DealReplayMetrics.AllTableauFaceUpStepTotal"/>，未全翻开为 -1）。可选 <c>parallelism</c> / <c>--parallel</c>：<see cref="Task.Run(Action)"/> 在线程池上起 <c>dop</c> 名工作者，共享计数器领取下一局 <c>t</c>（跑完一局再领下一局；避免对 <c>t</c> 区间做静态分块）；合格局在同一把锁内立即写入两路输出并 <see cref="StreamWriter.Flush"/> 与底层 <see cref="FileStream.Flush(bool)"/>（<c>true</c>）以降低中途崩溃丢局风险（完成先后，不保 <c>t</c> 序）。
     /// </summary>
     public static class LevelGenerateRunner {
         public static void Run(string[] args, int startIndex) {
@@ -201,7 +200,7 @@ namespace Klondike.LevelGeneration {
             
             var sb2 = new StringBuilder();
             sb2.AppendLine(dealLine);
-            onlyResultBlock = sb2.ToString();;
+            onlyResultBlock = sb2.ToString();
             return true;
         }
 
@@ -237,69 +236,40 @@ namespace Klondike.LevelGeneration {
                 int dop = p.Parallelism <= 0 ? System.Math.Max(1, Environment.ProcessorCount) : p.Parallelism;
                 tried = p.Attempts;
 
-                // 并行线程只做 TryBuild + 入队；单独写线程持唯一 StreamWriter，避免「每局 lock + Flush」把并行完全串行化。
-                var pending = new BlockingCollection<string>();
-                var pending2 = new BlockingCollection<string>();
-                var writerQualified = 0;
+                var writeLock = new object();
+                int qualifiedWritten = 0;
 
-                Task writerTask = Task.Run(() => {
-                        var n = 0;
+                // 不用 Parallel.For(0, Attempts) 对索引静态分块；用线程池上 dop 个 Task，Interlocked 领下一局 t。
+                int nextT = -1;
+                var workers = new Task[dop];
 
-                        foreach (string block in pending.GetConsumingEnumerable()) {
-                            writer.Write(block);
-                            n++;
+                for (var w = 0; w < dop; w++) {
+                    workers[w] = Task.Run(() => {
+                        while (true) {
+                            int t = Interlocked.Increment(ref nextT);
 
-                            if ((n & 31) == 0) {
-                                writer.Flush();
+                            if (t >= p.Attempts) {
+                                break;
                             }
-                        }
 
-                        writer.Flush();
-                        
-                        foreach (string block in pending2.GetConsumingEnumerable()) {
-                            writer2.Write(block);
-                            n++;
+                            if (!TryBuildQualifiedBlock(p, t, out string block, out string onlyResultBlock)) {
+                                continue;
+                            }
 
-                            if ((n & 31) == 0) {
+                            lock (writeLock) {
+                                writer.Write(block);
+                                writer.Flush();
+                                writer2.Write(onlyResultBlock);
                                 writer2.Flush();
                             }
+
+                            Interlocked.Increment(ref qualifiedWritten);
                         }
-                        
-                        writer2.Flush();
-                        writerQualified = n;
-                    }
-                );
-
-                try {
-                    // 不用 Parallel.For(0, Attempts) 对索引静态分块；用线程池上 dop 个 Task，Interlocked 领下一局 t。
-                    int nextT = -1;
-                    var workers = new Task[dop];
-
-                    for (var w = 0; w < dop; w++) {
-                        workers[w] = Task.Run(() => {
-                            while (true) {
-                                int t = Interlocked.Increment(ref nextT);
-
-                                if (t >= p.Attempts) {
-                                    break;
-                                }
-
-                                if (TryBuildQualifiedBlock(p, t, out string block, out string onlyResultBlock)) {
-                                    pending.Add(block);
-                                    pending2.Add(onlyResultBlock);
-                                }
-                            }
-                        });
-                    }
-
-                    Task.WaitAll(workers);
-                } finally {
-                    pending.CompleteAdding();
-                    pending2.CompleteAdding();
+                    });
                 }
 
-                writerTask.GetAwaiter().GetResult();
-                qualified = writerQualified;
+                Task.WaitAll(workers);
+                qualified = qualifiedWritten;
             }
 
             wall.Stop();
@@ -365,7 +335,7 @@ namespace Klondike.LevelGeneration {
                 -D #                  每次翻库存张数
                 -S #                  求解最大结点数
                 --max-rounds #        传入 Board.Solve 的 maxRounds（默认 15）；maxMoves 固定 250（与 Board.Solve 默认一致）
-                --parallel N          并行尝试局数：1 顺序（默认）；0 用逻辑处理器数；大于 1 为最大并行工作者数。每局独立 Board；局号 t 由线程池上 N 个任务共享计数器领取（先跑完先接下一局）。并行时合格局按完成先后写入（不保 t 序），且默认不再逐局打印「开始第…局」
+                --parallel N          并行尝试局数：1 顺序（默认）；0 用逻辑处理器数；大于 1 为最大并行工作者数。每局独立 Board；局号 t 由线程池上 N 个任务共享计数器领取（先跑完先接下一局）。并行时每有一局合格即加锁写入两输出文件并 Flush（含尽量刷盘），降低中途崩溃丢局；写入顺序按完成先后（不保 t 序）
 
                 发牌：始终使用 Board.ShuffleCardWeight；第 t 次尝试（0-based）种子为 t；52 维权重在配置文件的 cardWeights 中设置（省略则全 1）。
 
